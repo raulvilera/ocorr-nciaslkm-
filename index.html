@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+ <meta charset="UTF-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+ <title>Sistema de Ocorrências Escolares 2025</title>
+ <!-- Estilos -->
+ <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+ <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+ <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+ <style>
+ body { font-family: Arial, sans-serif; margin: 20px; background: #f9f9f9; }
+ h1 { text-align: center; }
+ form, .table-container { background: #fff; padding: 15px; border-radius: 10px; margin-bottom: 20px;
+box-shadow: 0 0 8px rgba(0,0,0,0.1);}
+ input, textarea, select { width: 100%; padding: 8px; margin: 5px 0; border: 1px solid #ccc; border-radius:
+5px; }
+ button { padding: 10px 15px; border: none; background: #007bff; color: #fff; border-radius: 5px; cursor:
+pointer;}
+ button:hover { background: #0056b3; }
+ table { width: 100%; border-collapse: collapse; }
+ th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; }
+ th { background: #007bff; color: white; }
+ .success { color: green; }
+ .error { color: red; }
+ </style>
+</head>
+<body>
+ <h1>Registro de Ocorrências Escolares</h1>
+ <!-- Formulário -->
+ <form id="occurrenceForm">
+ <label>Professor: <input type="text" id="professor" required></label>
+ <label>Data: <input type="date" id="occurrenceDate" required></label>
+ <label>Turma:
+ <select id="studentClass" required>
+ <option value="">Selecione a Turma</option>
+ <option value="6° ANO A MANHA">6° ANO A MANHÃ</option>
+ <option value="6° ANO B MANHA">6° ANO B MANHÃ</option>
+ <option value="7° ANO A TARDE">7° ANO A TARDE</option>
+ <option value="8° ANO C TARDE">8° ANO C TARDE</option>
+ <option value="9° ANO A TARDE">9° ANO A TARDE</option>
+ <option value="1ª SERIE A MANHA">1ª SÉRIE A MANHÃ</option>
+ <option value="2ª SERIE B MANHA">2ª SÉRIE B MANHÃ</option>
+ <option value="3ª SERIE C NOITE">3ª SÉRIE C NOITE</option>
+ </select>
+ </label>
+ <label>Aluno:
+ <select id="student" required>
+ <option value="">Selecione um Aluno</option>
+ </select>
+ </label>
+ <label>Irregularidades: <input type="text" id="irregularities"></label>
+ <label>Descrição: <textarea id="description"></textarea></label>
+ <button type="submit">Cadastrar Ocorrência</button>
+ </form>
+ <div id="result"></div>
+ <!-- Tabela de ocorrências -->
+ <div class="table-container">
+ <h2>Lista de Ocorrências</h2>
+ <table id="occurrenceTable">
+ <thead>
+ <tr>
+ <th>ID</th>
+ <th>Professor</th>
+ <th>Data</th>
+ <th>Turma</th>
+ <th>Aluno</th>
+ <th>Irregularidades</th>
+ <th>Descrição</th>
+ </tr>
+ </thead>
+ <tbody></tbody>
+ </table>
+ </div>
+ <script>
+ const API_CONFIG = {
+ BASE_URL:
+"https://script.google.com/macros/s/AKfycbxvKx6AhAuCfT_KLLRva6IIqEneGJijlitAA_9FnNplXwusTQkGbz8AINrgFyvnZSO3/ex
+ec",
+ TIMEOUT: 30000,
+ MAX_RETRIES: 2
+ };
+ class APIClient {
+ constructor(config) {
+ this.baseUrl = config.BASE_URL;
+ this.timeout = config.TIMEOUT;
+ this.maxRetries = config.MAX_RETRIES;
+ }
+ async makeRequest(url, options = {}) {
+ const { method = 'GET', body = null, retries = this.maxRetries } = options;
+ for (let attempt = 0; attempt <= retries; attempt++) {
+ const controller = new AbortController();
+ const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+ try {
+ const fetchOptions = {
+ method,
+ headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+ signal: controller.signal
+ };
+ if (body && method !== 'GET') fetchOptions.body = JSON.stringify(body);
+ const resp = await fetch(url, fetchOptions);
+ clearTimeout(timeoutId);
+ if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
+ const data = await resp.json();
+ if (data.status && data.status !== 'success') throw new Error(data.message || 'Erro do servidor');
+ return data;
+ } catch (err) {
+ clearTimeout(timeoutId);
+ if (attempt === retries) throw err;
+ await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+ }
+ }
+ }
+ async addOccurrence(data) {
+ return await this.makeRequest(this.baseUrl, {
+ method: 'POST',
+ body: { action: 'addOccurrence', ...data, timestamp: Date.now() }
+ });
+ }
+ async getAllOccurrences() {
+ const url = `${this.baseUrl}?action=getAllOccurrences&ts=${Date.now()}`;
+ const res = await this.makeRequest(url);
+ return res.occurrences || [];
+ }
+ async getStudentsByClass(className) {
+ const url =
+`${this.baseUrl}?action=getStudents&class=${encodeURIComponent(className)}&ts=${Date.now()}`;
+ const res = await this.makeRequest(url);
+ return res.students || [];
+ }
+ }
+ const api = new APIClient(API_CONFIG);
+ document.getElementById('occurrenceForm').addEventListener('submit', async (e) => {
+ e.preventDefault();
+ const data = {
+ professor: document.getElementById('professor').value,
+ date: document.getElementById('occurrenceDate').value,
+ studentClass: document.getElementById('studentClass').value,
+ student: document.getElementById('student').value,
+ irregularities: document.getElementById('irregularities').value,
+ description: document.getElementById('description').value
+ };
+ try {
+ const result = await api.addOccurrence(data);
+ document.getElementById('result').innerHTML = `<p class='success'>${result.message}</p>`;
+ loadOccurrences();
+ } catch (err) {
+ document.getElementById('result').innerHTML = `<p class='error'>Erro: ${err.message}</p>`;
+ }
+ });
+ document.getElementById('studentClass').addEventListener('change', async (e) => {
+ const className = e.target.value;
+ const studentSelect = document.getElementById('student');
+ studentSelect.innerHTML = "<option value=''>Selecione um Aluno</option>";
+ if (className) {
+ try {
+ const students = await api.getStudentsByClass(className);
+ students.forEach(s => {
+ const opt = document.createElement('option');
+ opt.value = s;
+ opt.textContent = s;
+ studentSelect.appendChild(opt);
+ });
+ } catch (err) {
+ console.error("Erro ao carregar alunos:", err);
+ }
+ }
+ });
+ async function loadOccurrences() {
+ try {
+ const occurrences = await api.getAllOccurrences();
+ const tbody = document.querySelector('#occurrenceTable tbody');
+ tbody.innerHTML = "";
+ occurrences.forEach(occ => {
+ const tr = document.createElement('tr');
+ tr.innerHTML = `
+ <td>${occ.id}</td>
+ <td>${occ.Professor || occ.professor}</td>
+ <td>${occ.Data || occ.date}</td>
+ <td>${occ.Turma || occ.studentClass}</td>
+ <td>${occ.Aluno || occ.student}</td>
+ <td>${occ.Irregularidades || occ.irregularities}</td>
+ <td>${occ.Descrição || occ.description}</td>`;
+ tbody.appendChild(tr);
+ });
+ } catch (err) {
+ console.error("Erro ao carregar ocorrências:", err);
+ }
+ }
+ loadOccurrences();
+ </script>
+</body>
+</html>
